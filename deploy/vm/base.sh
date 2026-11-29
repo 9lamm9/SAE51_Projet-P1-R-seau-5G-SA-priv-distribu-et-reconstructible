@@ -18,7 +18,7 @@ R=/root/sae51
 
 echo "== Clavier français"
 sed -i 's/^XKBLAYOUT=.*/XKBLAYOUT="fr"/; s/^XKBVARIANT=.*/XKBVARIANT="latin9"/' /etc/default/keyboard
-setupcon --force -k 2>/dev/null || true
+setupcon --force --save -k 2>/dev/null || true   # --save : garde le clavier FR au démarrage
 
 echo "== Démarrage en mode texte (économise la RAM des 4 VM)"
 systemctl set-default multi-user.target
