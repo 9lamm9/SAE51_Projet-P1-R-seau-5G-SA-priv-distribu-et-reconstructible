@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# =============================================================================
+# sae - raccourcis SAE51 pour les VM VirtualBox (installé par deploy/vm/base.sh)
+# Commandes sans caractères spéciaux, faciles à taper dans la console d'une VM :
+#   sae dest | sae core | sae ue | sae ctrl   déploie le rôle de cette VM (dans cet ordre)
+#   sae cle                                   autorise srv-ctrl à se connecter en SSH (après sae ctrl)
+#   sae diag                                  recette complète du chemin, depuis srv-ctrl
+#   sae maj                                   met à jour le dépôt /root/sae51
+#   sae fin                                   retire la connexion automatique root
+# Échanges automatiques sur le VLAN 10 (aucune saisie de clé à la main) :
+#   srv-core partage les clés K/OPc de l'abonné 30 min (port 8051) -> récupérées par sae ue
+#   srv-ctrl partage sa clé SSH publique 30 min (port 8052)        -> récupérée par sae cle
+# =============================================================================
+set -uo pipefail
+R=/root/sae51
+CORE=192.168.10.20; CTRL=192.168.10.10
+
+servir() {  # servir <fichier> <ip> <port> : envoie le fichier à chaque connexion pendant 30 min
+  nohup timeout 1800 python3 - "$1" "$2" "$3" >/dev/null 2>&1 <<'PY' &
+import socket, sys
+f, ip, port = sys.argv[1], sys.argv[2], int(sys.argv[3])
+s = socket.create_server((ip, port))
+data = open(f, 'rb').read()
+while True:
+    c, _ = s.accept()
+    c.sendall(data)
+    c.close()
+PY
+}
+recuperer() {  # recuperer <ip> <port> <fichier>
+  local i
+  for i in $(seq 1 30); do
+    if timeout 5 bash -c "cat < /dev/tcp/$1/$2" >"$3.tmp" 2>/dev/null && [[ -s $3.tmp ]]; then
+      mv "$3.tmp" "$3"; return 0; fi
+    sleep 2
+  done
+  rm -f "$3.tmp"; return 1
+}
+uplink()  { ip -4 route show default | awk '{print $5; exit}'; }
+carte_admin() {  # première carte qui n'est pas la carte Internet (même règle que commun.sh)
+  local i; for i in $(ls /sys/class/net | sort -V); do
+    [[ -e /sys/class/net/$i/device && $i != "$(uplink)" ]] && { echo "$i"; return; }; done
+}
+identite() {  # un clone doit avoir son propre machine-id et ses propres clés SSH d'hôte
+  [[ -f /etc/sae51/.identite ]] && return 0
+  rm -f /etc/machine-id /var/lib/dbus/machine-id; systemd-machine-id-setup >/dev/null
+  rm -f /etc/ssh/ssh_host_*; ssh-keygen -A >/dev/null; systemctl restart ssh 2>/dev/null || true
+  mkdir -p /etc/sae51; touch /etc/sae51/.identite
+  echo "identité de la VM régénérée (machine-id, clés SSH d'hôte)"
+}
+
+case "${1:-aide}" in
+  dest|core|ue|ctrl)
+    identite
+    git -C "$R" pull -q --ff-only || echo "(dépôt non mis à jour : pas d'Internet ?)"
+    if [[ $1 == ue && ! -f /etc/sae51/secrets.env ]]; then
+      ifc=$(carte_admin); ip link set "$ifc" up; ip addr replace 192.168.10.30/24 dev "$ifc"
+      echo "récupération des clés de l'abonné sur srv-core ($CORE:8051)..."
+      recuperer $CORE 8051 /etc/sae51/secrets.env && chmod 600 /etc/sae51/secrets.env \
+        || { echo "clés introuvables : lancer d'abord « sae core » sur srv-core"; exit 1; }
+    fi
+    bash "$R/deploy/srv-$1.sh"; rc=$?
+    if [[ $rc == 0 && $1 == core ]]; then servir /etc/sae51/secrets.env $CORE 8051; echo "clés partagées 30 min pour srv-ue"; fi
+    if [[ $rc == 0 && $1 == ctrl ]]; then servir /root/.ssh/id_ed25519.pub $CTRL 8052; echo "clé SSH partagée 30 min : lancer « sae cle » sur les 3 autres VM"; fi
+    exit $rc ;;
+  cle)
+    mkdir -p /root/.ssh; chmod 700 /root/.ssh
+    recuperer $CTRL 8052 /tmp/ctrl.pub || { echo "clé introuvable : lancer d'abord « sae ctrl » sur srv-ctrl"; exit 1; }
+    grep -qxF "$(cat /tmp/ctrl.pub)" /root/.ssh/authorized_keys 2>/dev/null || cat /tmp/ctrl.pub >>/root/.ssh/authorized_keys
+    chmod 600 /root/.ssh/authorized_keys; rm -f /tmp/ctrl.pub
+    echo "srv-ctrl peut maintenant se connecter en root par clé SSH" ;;
+  diag)
+    mkdir -p "$R/resultats/diag"; f="$R/resultats/diag/diag-$(date +%Y%m%d-%H%M%S).log"
+    SSH_USER=root DOCKER=docker bash "$R/architecture/diag/diag-chemin.sh" | tee "$f"; rc=${PIPESTATUS[0]}
+    echo "journal : $f"; exit "$rc" ;;
+  maj) git -C "$R" pull --ff-only ;;
+  fin) rm -f /etc/systemd/system/getty@tty1.service.d/sae51-autologin.conf; systemctl daemon-reload
+       echo "connexion automatique retirée (effective au prochain démarrage)" ;;
+  *) sed -n '2,13p' "$0" ;;
+esac
