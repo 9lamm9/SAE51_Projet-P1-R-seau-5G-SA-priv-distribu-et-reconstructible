@@ -83,3 +83,39 @@ Les autres lots n'ayant pas commencé, la base du déploiement est faite à part
 - [ ] Reporter le digest d'iperf3 (`/var/log/sae51/versions.txt`) dans `manifest.yml`.
 - [ ] Prévoir le cache des paquets Docker (`.deb`) pour l'état initial de la soutenance.
 - [ ] Prévenir Alexis (L2), Ethan (L3) et Mohamed (L4) : `deploy/` remplace les compose de `core/`, `ue-gnb/` et `dn/`, qui sont incomplets ; ils peuvent reprendre et améliorer ces scripts.
+
+---
+
+## 2026-11-29 – Mise en place des 4 VM VirtualBox et vérification de bout en bout
+
+### Ce qui a été fait (sur le PC de Lounes, VirtualBox)
+1. **VM de base `sae51-base`** : Debian **12.15** (`debian-12.15.0-amd64-netinst.iso`, site officiel cdimage.debian.org), installation automatique VirtualBox (utilisateur `sae51`, 2 vCPU, 2 Go, disque 20 Go). L'installation automatique de VirtualBox ajoute un bureau GNOME : le démarrage est passé en mode texte pour économiser la RAM.
+2. **`deploy/vm/base.sh`** (nouveau) lancé sur la base : clavier français, mode texte, connexion automatique root sur tty1 (retirable avec `sae fin`), NetworkManager écarté des cartes enp0s8/9/10 et des tunnels, dépôt cloné dans `/root/sae51`, Docker installé et **toutes les images du manifeste téléchargées** (les tags `gradiant/open5gs:2.7.7`, `gradiant/open5gs-webui:2.7.7` et `gradiant/ueransim:3.2.6` existent bien).
+3. **`deploy/vm/sae`** (nouveau) : commande `sae dest|core|ue|ctrl|cle|diag|fin`, sans caractères spéciaux, pour piloter chaque VM depuis sa console. Les clés de l'abonné passent de srv-core à srv-ue, et la clé SSH de srv-ctrl vers les autres VM, **automatiquement par le VLAN 10** (serveur temporaire de 30 min). Rien n'est recopié à la main.
+4. **4 clones liés** de la base, avec de nouvelles adresses MAC et les cartes de `deploy/README.md` :
+
+| VM | RAM | Carte 1 | Carte 2 | Carte 3 | Carte 4 |
+|----|-----|---------|---------|---------|---------|
+| srv-ctrl | 1 Go | NAT | sae51-vlan10 | — | — |
+| srv-core | 3 Go | NAT | sae51-vlan10 | sae51-vlan20 | sae51-vlan30 |
+| srv-ue | 2 Go | NAT | sae51-vlan10 | sae51-vlan20 | — |
+| srv-dest | 1 Go | NAT | sae51-vlan10 | sae51-vlan30 | — |
+
+5. **Déploiement** dans l'ordre `sae dest` (13 s, 11 changements), `sae core` (23 s, 26 changements, 13 conteneurs démarrés, abonné provisionné, N2 et N3 à l'écoute), `sae ue` (17 s, clés récupérées automatiquement, `uesimtun0 = 10.45.0.2`, ping de l'UE vers 10.30.0.20 OK), `sae ctrl` (9 s), puis `sae cle` sur les 3 autres VM.
+6. **Idempotence (E2)** : un second `sae dest` donne **0 changement en 3 s**.
+7. **Recette complète depuis srv-ctrl (`sae diag`) : 42 contrôles OK, 0 en échec, « Réseau fonctionnel de bout en bout »**. Les 12 étapes sont validées, y compris NG Setup, l'enregistrement de l'UE, la session PDU, le ping et le HTTP 200 via le tunnel. Les messages des journaux des images gradiant correspondent bien à ceux attendus par le script. Le journal est dans `/root/sae51/resultats/diag/` sur srv-ctrl.
+8. **Export `Documents\sae51-base.ova`** de la VM de base pour les camarades : même Debian 12.15, même Docker, mêmes images.
+
+### Problèmes rencontrés et corrections
+- La saisie au clavier dans les consoles VirtualBox depuis un PC AZERTY arrivait en QWERTY dans Debian : passage au clavier français par `base.sh`. Le réglage n'était pas toujours gardé au redémarrage, d'où l'ajout de `setupcon --save` dans `base.sh`, déjà appliqué sur la base exportée.
+- Démarrer les 4 VM en même temps a fait échouer 3 démarrages (« session aborted ») : il faut les démarrer une par une.
+
+### Pour les camarades
+1. VirtualBox → Fichier → Importer un appareil virtuel → `sae51-base.ova`. Le mot de passe de `sae51` et de `root` est à demander à Lounes.
+2. Cloner l'appareil 4 fois (clone lié, nouvelles adresses MAC) et régler les cartes comme dans le tableau ci-dessus.
+3. Démarrer les VM une par une et taper dans chaque console : `sae dest`, `sae core`, `sae ue`, `sae ctrl`, puis `sae cle` sur dest/core/ue et `sae diag` sur ctrl.
+
+### Reste à faire
+- [ ] Reporter le digest exact d'iperf3 (`/var/log/sae51/versions.txt` sur srv-dest) dans `manifest.yml`.
+- [ ] Tester un incident provoqué (par exemple `docker stop open5gs-amf`) et vérifier que `sae diag` désigne bien l'étape 3 (amf).
+- [ ] Lancer `sae fin` sur les VM avant la soutenance (retire la connexion automatique root).
