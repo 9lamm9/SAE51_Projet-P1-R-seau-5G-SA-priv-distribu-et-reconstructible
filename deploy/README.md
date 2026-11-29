@@ -89,3 +89,23 @@ Quand Internet est disponible, lancer une fois `bash deploy/deploy-all.sh --save
 ## 5. En cas de problème
 
 Commencer par `bash architecture/diag/diag-chemin.sh` depuis srv-ctrl. Le script indique la première étape et la fonction en échec, et `architecture/chemin-et-diagnostic.md` donne les causes et les corrections. Journaux d'une fonction : `sudo docker logs open5gs-amf` (ou `-smf`, `-upf`…, `ueransim-gnb`, `ueransim-ue`).
+
+## 6. VM VirtualBox prêtes à l'emploi (méthode utilisée et validée le 29/11/2026)
+
+La VM de base `sae51-base.ova` (Debian 12.15, Docker et toutes les images déjà présentes) est exportée par Lounes. Pour avoir exactement le même environnement :
+
+1. VirtualBox → Fichier → Importer un appareil virtuel → `sae51-base.ova`. Le mot de passe de `root`/`sae51` est à demander à Lounes.
+2. Clic droit → Cloner, 4 fois (`srv-ctrl`, `srv-core`, `srv-ue`, `srv-dest`) : clone lié, « Générer de nouvelles adresses MAC pour toutes les interfaces ».
+3. Régler les cartes réseau comme dans le tableau du § 1 (carte 1 NAT, puis réseaux internes `sae51-vlan10/20/30`). RAM : srv-core 3 Go, srv-ue 2 Go, les autres 1 Go.
+4. Démarrer les VM **une par une**. La console est ouverte en root automatiquement. Taper, dans cet ordre :
+
+| VM | Commande |
+|----|----------|
+| srv-dest | `sae dest` |
+| srv-core | `sae core` (partage ensuite les clés de l'abonné pendant 30 min) |
+| srv-ue | `sae ue` (récupère les clés tout seul, puis teste un ping de bout en bout) |
+| srv-ctrl | `sae ctrl` (partage sa clé SSH pendant 30 min) |
+| srv-dest, srv-core, srv-ue | `sae cle` |
+| srv-ctrl | `sae diag` → doit finir par « Réseau fonctionnel de bout en bout » |
+
+Pour refaire une base à partir d'une Debian 12 vierge : `wget -O b https://raw.githubusercontent.com/9lamm9/SAE51_Projet-P1-R-seau-5G-SA-priv-distribu-et-reconstructible/main/deploy/vm/base.sh` puis `bash b` (voir [`vm/base.sh`](vm/base.sh)). `sae fin` retire la connexion automatique root.
