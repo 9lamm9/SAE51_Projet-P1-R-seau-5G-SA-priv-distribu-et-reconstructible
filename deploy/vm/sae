@@ -5,6 +5,8 @@
 #   sae dest | sae core | sae ue | sae ctrl   déploie le rôle de cette VM (dans cet ordre)
 #   sae cle                                   autorise srv-ctrl à se connecter en SSH (après sae ctrl)
 #   sae diag                                  recette complète du chemin, depuis srv-ctrl
+#   sae trace                                 suit un ping de l'UE tronçon par tronçon, depuis srv-ctrl
+#   sae relance                               redémarre gNB puis UE, sur srv-ue
 #   sae maj                                   met à jour le dépôt /root/sae51
 #   sae fin                                   retire la connexion automatique root
 # Échanges automatiques sur le VLAN 10 (aucune saisie de clé à la main) :
@@ -73,8 +75,45 @@ case "${1:-aide}" in
     mkdir -p "$R/resultats/diag"; f="$R/resultats/diag/diag-$(date +%Y%m%d-%H%M%S).log"
     SSH_USER=root DOCKER=docker bash "$R/architecture/diag/diag-chemin.sh" | tee "$f"; rc=${PIPESTATUS[0]}
     echo "journal : $f"; exit "$rc" ;;
-  maj) git -C "$R" pull --ff-only ;;
+  trace)  # depuis srv-ctrl : suit un ping de l'UE tronçon par tronçon (captures simultanées)
+    o="-o BatchMode=yes -o ConnectTimeout=5"
+    cap() {  # cap <hôte> <variable d'interface ou nom> <filtre> <fichier>
+      ssh $o root@"$1" ". /etc/sae51/interfaces.env 2>/dev/null; i=$2; timeout 12 tcpdump -lni \$i -c 200 $3 2>/dev/null | wc -l" >"$4" 2>/dev/null &
+    }
+    t=$(mktemp -d)
+    cap srv-ue uesimtun0 icmp "$t/1"
+    cap srv-ue '$IF_N2N3' "udp port 2152" "$t/2"
+    cap srv-core '$IF_N2N3' "udp port 2152" "$t/3"
+    cap srv-core ogstun icmp "$t/4"
+    cap srv-core '$IF_N6' icmp "$t/5"
+    cap srv-dest '$IF_N6' icmp "$t/6"
+    sleep 3
+    echo "ping de l'UE (uesimtun0) vers le serveur DN 10.30.0.20, 5 paquets..."
+    ssh $o root@srv-ue "ping -c 5 -W 1 -I uesimtun0 10.30.0.20" | tail -2
+    wait
+    echo
+    echo "Paquets vus à chaque point du chemin (aller + retour) :"
+    n=1; premier=""
+    for l in "1 srv-ue   uesimtun0      (l'UE émet)" \
+             "2 srv-ue   N3 gNB         (GTP-U encapsulé)" \
+             "3 srv-core N3 UPF         (GTP-U reçu)" \
+             "4 srv-core ogstun         (décapsulé par l'UPF)" \
+             "5 srv-core N6             (routé vers le DN)" \
+             "6 srv-dest N6             (reçu par le serveur)"; do
+      c=$(tr -dc '0-9' <"$t/$n"); c=${c:-0}
+      printf '  %s  %4s paquet(s)\n' "$l" "$c"
+      [[ -z $premier && $c == 0 ]] && premier=$n
+      n=$((n+1))
+    done
+    rm -rf "$t"
+    if [[ -n $premier ]]; then echo "-> le paquet se perd juste avant le point $premier (voir architecture/chemin-et-diagnostic.md, § 3)"
+    else echo "-> le paquet traverse tout le chemin"; fi ;;
+  relance)  # sur srv-ue : redémarre le gNB puis l'UE (nouvel enregistrement et nouvelle session)
+    docker restart ueransim-gnb >/dev/null && sleep 5 && docker restart ueransim-ue >/dev/null
+    for i in $(seq 1 30); do ip -4 -o addr show dev uesimtun0 2>/dev/null | grep -q inet && break; sleep 2; done
+    ip -4 -o addr show dev uesimtun0 2>/dev/null | awk '{print "uesimtun0 : "$4}' || echo "uesimtun0 absent" ;;
+  maj) git -C "$R" pull --ff-only && install -m 755 "$R/deploy/vm/sae" /usr/local/bin/sae && echo "commande sae mise à jour" ;;
   fin) rm -f /etc/systemd/system/getty@tty1.service.d/sae51-autologin.conf; systemctl daemon-reload
        echo "connexion automatique retirée (effective au prochain démarrage)" ;;
-  *) sed -n '2,13p' "$0" ;;
+  *) sed -n '2,15p' "$0" ;;
 esac
