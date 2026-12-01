@@ -78,8 +78,8 @@ case "${1:-aide}" in
   trace)  # depuis srv-ctrl : suit un ping de l'UE tronçon par tronçon (captures simultanées)
     o="-o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new"
     UE=192.168.10.30; DEST=192.168.10.40
-    cap() {  # cap <hôte> <variable d'interface ou nom> <filtre> <fichier>
-      ssh $o root@"$1" ". /etc/sae51/interfaces.env 2>/dev/null; i=$2; timeout 12 tcpdump -lni \$i -c 200 $3 2>/dev/null | wc -l" >"$4" 2>/dev/null &
+    cap() {  # cap <hôte> <variable d'interface ou nom> <filtre> <fichier> : compte requêtes et réponses ICMP
+      ssh $o root@"$1" ". /etc/sae51/interfaces.env 2>/dev/null; i=$2; timeout 18 tcpdump -lni \$i -c 200 $3 2>&1 | awk '/listening/{e=1} /echo request/{q++} /echo reply/{r++} END{print (e?\"ok\":\"KO\"), q+0, r+0}'" >"$4" 2>/dev/null &
     }
     t=$(mktemp -d)
     cap $UE uesimtun0 icmp "$t/1"
@@ -88,27 +88,32 @@ case "${1:-aide}" in
     cap $CORE ogstun icmp "$t/4"
     cap $CORE '$IF_N6' icmp "$t/5"
     cap $DEST '$IF_N6' icmp "$t/6"
-    sleep 3
+    sleep 7
     echo "ping de l'UE (uesimtun0) vers le serveur DN 10.30.0.20, 5 paquets..."
     ssh $o root@$UE "ping -c 5 -W 1 -I uesimtun0 10.30.0.20" | tail -2
     wait
     echo
-    echo "Paquets vus à chaque point du chemin (aller + retour) :"
-    n=1; premier=""
-    for l in "1 srv-ue   uesimtun0      (l'UE émet)" \
-             "2 srv-ue   N3 gNB         (GTP-U encapsulé)" \
-             "3 srv-core N3 UPF         (GTP-U reçu)" \
-             "4 srv-core ogstun         (décapsulé par l'UPF)" \
-             "5 srv-core N6             (routé vers le DN)" \
-             "6 srv-dest N6             (reçu par le serveur)"; do
-      c=$(tr -dc '0-9' <"$t/$n"); c=${c:-0}
-      printf '  %s  %4s paquet(s)\n' "$l" "$c"
-      [[ -z $premier && $c == 0 ]] && premier=$n
+    echo "Paquets vus à chaque point du chemin :          aller   retour"
+    n=1; aller=""; retour=""
+    for l in "1 srv-ue   uesimtun0  (l'UE)          " \
+             "2 srv-ue   N3 côté gNB (GTP-U)       " \
+             "3 srv-core N3 côté UPF (GTP-U)       " \
+             "4 srv-core ogstun (décapsulé)        " \
+             "5 srv-core N6 (vers le DN)           " \
+             "6 srv-dest N6 (serveur)              "; do
+      read -r e q r <"$t/$n" 2>/dev/null; e=${e:-KO}; q=${q:-0}; r=${r:-0}
+      if [[ $e == ok ]]; then printf '  %s %5s %8s\n' "$l" "$q" "$r"
+      else printf '  %s   capture impossible (ssh ou interface)\n' "$l"; fi
+      [[ -z $aller && $q == 0 ]] && aller=$n
       n=$((n+1))
     done
+    for n in 6 5 4 3 2 1; do read -r e q r <"$t/$n" 2>/dev/null; [[ ${r:-0} == 0 ]] && { retour=$n; break; }; done
     rm -rf "$t"
-    if [[ -n $premier ]]; then echo "-> le paquet se perd juste avant le point $premier (voir architecture/chemin-et-diagnostic.md, § 3)"
-    else echo "-> le paquet traverse tout le chemin"; fi ;;
+    if [[ -n $aller ]]; then echo "-> l'aller se perd juste avant le point $aller"
+    elif [[ $retour == 6 ]]; then echo "-> l'aller arrive au serveur, mais aucune réponse ne repart sur N6 (srv-dest : route retour, pare-feu)"
+    elif [[ -n $retour ]]; then echo "-> l'aller arrive au serveur ; la réponse se perd entre le point $((retour+1)) et le point $retour"
+    else echo "-> le paquet traverse tout le chemin, aller et retour"; fi
+    echo "   (causes possibles par tronçon : architecture/chemin-et-diagnostic.md, § 3)" ;;
   relance)  # sur srv-ue : redémarre le gNB puis l'UE (nouvel enregistrement et nouvelle session)
     docker restart ueransim-gnb >/dev/null && sleep 5 && docker restart ueransim-ue >/dev/null
     for i in $(seq 1 30); do ip -4 -o addr show dev uesimtun0 2>/dev/null | grep -q inet && break; sleep 2; done
