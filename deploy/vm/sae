@@ -76,20 +76,21 @@ case "${1:-aide}" in
     SSH_USER=root DOCKER=docker bash "$R/architecture/diag/diag-chemin.sh" | tee "$f"; rc=${PIPESTATUS[0]}
     echo "journal : $f"; exit "$rc" ;;
   trace)  # depuis srv-ctrl : suit un ping de l'UE tronçon par tronçon (captures simultanées)
-    o="-o BatchMode=yes -o ConnectTimeout=5"
+    o="-o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new"
+    UE=192.168.10.30; DEST=192.168.10.40
     cap() {  # cap <hôte> <variable d'interface ou nom> <filtre> <fichier>
       ssh $o root@"$1" ". /etc/sae51/interfaces.env 2>/dev/null; i=$2; timeout 12 tcpdump -lni \$i -c 200 $3 2>/dev/null | wc -l" >"$4" 2>/dev/null &
     }
     t=$(mktemp -d)
-    cap srv-ue uesimtun0 icmp "$t/1"
-    cap srv-ue '$IF_N2N3' "udp port 2152" "$t/2"
-    cap srv-core '$IF_N2N3' "udp port 2152" "$t/3"
-    cap srv-core ogstun icmp "$t/4"
-    cap srv-core '$IF_N6' icmp "$t/5"
-    cap srv-dest '$IF_N6' icmp "$t/6"
+    cap $UE uesimtun0 icmp "$t/1"
+    cap $UE '$IF_N2N3' "udp port 2152" "$t/2"
+    cap $CORE '$IF_N2N3' "udp port 2152" "$t/3"
+    cap $CORE ogstun icmp "$t/4"
+    cap $CORE '$IF_N6' icmp "$t/5"
+    cap $DEST '$IF_N6' icmp "$t/6"
     sleep 3
     echo "ping de l'UE (uesimtun0) vers le serveur DN 10.30.0.20, 5 paquets..."
-    ssh $o root@srv-ue "ping -c 5 -W 1 -I uesimtun0 10.30.0.20" | tail -2
+    ssh $o root@$UE "ping -c 5 -W 1 -I uesimtun0 10.30.0.20" | tail -2
     wait
     echo
     echo "Paquets vus à chaque point du chemin (aller + retour) :"
