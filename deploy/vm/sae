@@ -125,6 +125,7 @@ case "${1:-aide}" in
   test)  # sur srv-ue, dans sa console (sans SSH) : ping et page web du serveur DN à travers le tunnel 5G
     ip -4 -o addr show dev uesimtun0 2>/dev/null | awk '{print "uesimtun0 : " $4}'
     echo "ping 10.30.0.20 par uesimtun0 :"; ping -c 4 -W 2 -I uesimtun0 10.30.0.20 | tail -2
+    rm -f /tmp/sae-page.html
     code=$(curl -s -o /tmp/sae-page.html -w '%{http_code}' --max-time 5 --interface uesimtun0 http://10.30.0.20/)
     echo "page web http://10.30.0.20/ par uesimtun0 : HTTP ${code:-000}"
     grep -o '<h1>.*</h1>' /tmp/sae-page.html 2>/dev/null | sed 's/<[^>]*>//g; s/^/  /'
