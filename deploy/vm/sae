@@ -7,6 +7,7 @@
 #   sae diag                                  recette complète du chemin, depuis srv-ctrl
 #   sae trace                                 suit un ping de l'UE tronçon par tronçon, depuis srv-ctrl
 #   sae relance                               redémarre gNB puis UE (sur srv-ue ou depuis srv-ctrl)
+#   sae test                                  ping + page web du DN via le tunnel, sur srv-ue (sans SSH)
 #   sae maj                                   met à jour le dépôt /root/sae51
 #   sae fin                                   retire la connexion automatique root
 # Échanges automatiques sur le VLAN 10 (aucune saisie de clé à la main) :
@@ -121,8 +122,15 @@ case "${1:-aide}" in
     if docker ps --format '{{.Names}}' 2>/dev/null | grep -qx ueransim-gnb; then bash -c "$rel"
     else echo "gNB absent ici : relance sur srv-ue (192.168.10.30) par SSH"
       ssh -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new root@192.168.10.30 "$rel"; fi ;;
+  test)  # sur srv-ue, dans sa console (sans SSH) : ping et page web du serveur DN à travers le tunnel 5G
+    ip -4 -o addr show dev uesimtun0 2>/dev/null | awk '{print "uesimtun0 : " $4}'
+    echo "ping 10.30.0.20 par uesimtun0 :"; ping -c 4 -W 2 -I uesimtun0 10.30.0.20 | tail -2
+    code=$(curl -s -o /tmp/sae-page.html -w '%{http_code}' --max-time 5 --interface uesimtun0 http://10.30.0.20/)
+    echo "page web http://10.30.0.20/ par uesimtun0 : HTTP ${code:-000}"
+    grep -o '<h1>.*</h1>' /tmp/sae-page.html 2>/dev/null | sed 's/<[^>]*>//g; s/^/  /'
+    echo "fin du journal de l'UE :"; docker logs --tail 6 ueransim-ue 2>&1 ;;
   maj) git -C "$R" pull --ff-only && install -m 755 "$R/deploy/vm/sae" /usr/local/bin/sae && echo "commande sae mise à jour" ;;
   fin) rm -f /etc/systemd/system/getty@tty1.service.d/sae51-autologin.conf; systemctl daemon-reload
        echo "connexion automatique retirée (effective au prochain démarrage)" ;;
-  *) sed -n '2,15p' "$0" ;;
+  *) sed -n '2,16p' "$0" ;;
 esac
