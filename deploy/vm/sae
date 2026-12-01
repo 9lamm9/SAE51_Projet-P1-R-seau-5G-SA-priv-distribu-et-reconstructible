@@ -6,7 +6,7 @@
 #   sae cle                                   autorise srv-ctrl à se connecter en SSH (après sae ctrl)
 #   sae diag                                  recette complète du chemin, depuis srv-ctrl
 #   sae trace                                 suit un ping de l'UE tronçon par tronçon, depuis srv-ctrl
-#   sae relance                               redémarre gNB puis UE, sur srv-ue
+#   sae relance                               redémarre gNB puis UE (sur srv-ue ou depuis srv-ctrl)
 #   sae maj                                   met à jour le dépôt /root/sae51
 #   sae fin                                   retire la connexion automatique root
 # Échanges automatiques sur le VLAN 10 (aucune saisie de clé à la main) :
@@ -114,10 +114,13 @@ case "${1:-aide}" in
     elif [[ -n $retour ]]; then echo "-> l'aller arrive au serveur ; la réponse se perd entre le point $((retour+1)) et le point $retour"
     else echo "-> le paquet traverse tout le chemin, aller et retour"; fi
     echo "   (causes possibles par tronçon : architecture/chemin-et-diagnostic.md, § 3)" ;;
-  relance)  # sur srv-ue : redémarre le gNB puis l'UE (nouvel enregistrement et nouvelle session)
-    docker restart ueransim-gnb >/dev/null && sleep 5 && docker restart ueransim-ue >/dev/null
-    for i in $(seq 1 30); do ip -4 -o addr show dev uesimtun0 2>/dev/null | grep -q inet && break; sleep 2; done
-    ip -4 -o addr show dev uesimtun0 2>/dev/null | awk '{print "uesimtun0 : "$4}' || echo "uesimtun0 absent" ;;
+  relance)  # sur srv-ue (ou depuis srv-ctrl, par SSH) : redémarre le gNB puis l'UE
+    rel='docker restart ueransim-gnb >/dev/null && sleep 5 && docker restart ueransim-ue >/dev/null
+      for i in $(seq 1 30); do ip -4 -o addr show dev uesimtun0 2>/dev/null | grep -q inet && break; sleep 2; done
+      ip -4 -o addr show dev uesimtun0 2>/dev/null | grep -q inet && ip -4 -o addr show dev uesimtun0 | awk "{print \"uesimtun0 : \" \$4}" || echo "uesimtun0 absent"'
+    if docker ps --format '{{.Names}}' 2>/dev/null | grep -qx ueransim-gnb; then bash -c "$rel"
+    else echo "gNB absent ici : relance sur srv-ue (192.168.10.30) par SSH"
+      ssh -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new root@192.168.10.30 "$rel"; fi ;;
   maj) git -C "$R" pull --ff-only && install -m 755 "$R/deploy/vm/sae" /usr/local/bin/sae && echo "commande sae mise à jour" ;;
   fin) rm -f /etc/systemd/system/getty@tty1.service.d/sae51-autologin.conf; systemctl daemon-reload
        echo "connexion automatique retirée (effective au prochain démarrage)" ;;
