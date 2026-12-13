@@ -236,6 +236,8 @@
 # ------------------------------------------------------------------
 - name: gNB et UE
   hosts: ue_gnb
+  vars_files:
+    - group_vars/secret.yml
   tasks:
     - name: Dossier de config
       ansible.builtin.file:
