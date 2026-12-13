@@ -1,0 +1,15 @@
+mcc: '{{ mcc }}'
+mnc: '{{ mnc }}'
+nci: '0x000000010'
+idLength: 32
+tac: {{ tac }}
+linkIp: 127.0.0.1
+ngapIp: {{ gnb_ip }}
+gtpIp: {{ gnb_ip }}
+amfConfigs:
+  - address: {{ core_n2_ip }}
+    port: {{ ngap_port }}
+slices:
+  - sst: {{ sst }}
+    sd: 0x{{ sd }}
+ignoreStreamIds: true

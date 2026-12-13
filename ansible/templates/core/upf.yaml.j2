@@ -1,0 +1,12 @@
+upf:
+  pfcp:
+    server:
+      - address: 127.0.0.7
+  gtpu:
+    server:
+      - address: {{ core_n2_ip }}
+  session:
+    - subnet: {{ ue_pool_cidr }}
+      gateway: {{ ue_pool_gateway }}
+      dnn: {{ dnn }}
+      dev: ogstun

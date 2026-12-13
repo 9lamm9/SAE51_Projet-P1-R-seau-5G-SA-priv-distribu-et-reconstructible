@@ -1,0 +1,16 @@
+# Géré par Ansible
+network:
+  version: 2
+  ethernets:
+{% for i in interfaces[inventory_hostname] %}
+    {{ i.name | default(nic_probe.stdout_lines[loop.index0]) }}:
+      dhcp4: false
+      addresses: [{{ i.address }}]
+{% if i.routes is defined %}
+      routes:
+{% for r in i.routes %}
+        - to: {{ r.to }}
+          via: {{ r.via }}
+{% endfor %}
+{% endif %}
+{% endfor %}

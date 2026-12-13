@@ -1,0 +1,49 @@
+---
+- name: Cœur
+  hosts: core
+  tasks:
+    - name: Conteneurs actifs
+      ansible.builtin.command: docker ps --format '{% raw %}{{.Names}}{% endraw %}'
+      register: running
+      changed_when: false
+
+    - name: Tous les conteneurs Open5GS tournent
+      ansible.builtin.assert:
+        that: ("open5gs-" ~ item) in running.stdout_lines
+        quiet: true
+      loop: [mongo, webui, nrf, scp, udr, pcf, udm, ausf, bsf, nssf, amf, smf, upf]
+
+    - name: AMF à l'écoute en NGAP
+      ansible.builtin.shell: ss -lnS | grep -q ':{{ ngap_port }}'
+      register: ngap
+      changed_when: false
+      until: ngap.rc == 0
+      retries: 10
+      delay: 3
+
+- name: Chemin UE -> gNB -> N3 -> UPF -> N6 -> DN
+  hosts: ue_gnb
+  tasks:
+    - name: Interface uesimtun0 avec une IP
+      ansible.builtin.command: ip -4 -o addr show dev uesimtun0
+      register: tun
+      until: tun.rc == 0 and tun.stdout != ''
+      retries: 15
+      delay: 4
+      changed_when: false
+
+    - name: Ping du DN via le tunnel
+      ansible.builtin.command: ping -c 3 -W 2 -I uesimtun0 {{ dn_ip }}
+      changed_when: false
+
+    - name: Requête HTTP via le tunnel
+      ansible.builtin.command: curl -sf --max-time 5 --interface uesimtun0 http://{{ dn_ip }}/
+      register: page
+      until: page.rc == 0
+      retries: 5
+      delay: 3
+      changed_when: false
+
+    - name: Page du DN reçue
+      ansible.builtin.assert:
+        that: "'SAE 51' in page.stdout"

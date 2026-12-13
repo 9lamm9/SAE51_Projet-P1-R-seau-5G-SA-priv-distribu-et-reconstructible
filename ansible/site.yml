@@ -1,0 +1,254 @@
+---
+# ------------------------------------------------------------------
+# 1. Tous les serveurs : réseau + Docker
+# ------------------------------------------------------------------
+- name: Réseau et Docker
+  hosts: all
+  tasks:
+    - name: Détecter les cartes de données (physiques, hors gestion, par index croissant)
+      ansible.builtin.shell: |
+        mgmt=$(ip -o -4 addr show | awk -v ip="{{ ansible_host }}" 'index($4, ip"/")==1 {print $2; exit}')
+        [ -n "$mgmt" ] || mgmt=$(ip route show default | awk '{print $5; exit}')
+        for i in /sys/class/net/*; do
+          n=$(basename "$i")
+          if [ -e "$i/device" ] && [ "$n" != "$mgmt" ]; then
+            echo "$(cat "$i/ifindex") $n"
+          fi
+        done | sort -n | awk '{print $2}'
+      args:
+        executable: /bin/bash
+      register: nic_probe
+      changed_when: false
+      check_mode: false
+
+    - name: Assez de cartes pour l'adressage demandé
+      ansible.builtin.assert:
+        that: nic_probe.stdout_lines | length >= interfaces[inventory_hostname] | length
+        fail_msg: >-
+          {{ inventory_hostname }} : {{ interfaces[inventory_hostname] | length }} carte(s) de données
+          attendue(s), {{ nic_probe.stdout_lines | length }} trouvée(s) ({{ nic_probe.stdout_lines | join(', ') }}).
+        quiet: true
+
+    - name: Correspondance adresse -> carte
+      ansible.builtin.debug:
+        msg: "{{ item.address }} -> {{ item.name | default(nic_probe.stdout_lines[idx]) }}"
+      loop: "{{ interfaces[inventory_hostname] }}"
+      loop_control:
+        index_var: idx
+
+    - name: Interfaces N2/N3/N6 (netplan)
+      ansible.builtin.template:
+        src: netplan.yaml.j2
+        dest: /etc/netplan/60-sae51.yaml
+        mode: "0600"
+      notify: Appliquer netplan
+
+    - name: Appliquer le réseau maintenant
+      ansible.builtin.meta: flush_handlers
+
+    - name: Prérequis
+      ansible.builtin.apt:
+        name: [ca-certificates, curl, iproute2, iputils-ping, tcpdump]
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Clé GPG Docker
+      ansible.builtin.get_url:
+        url: "https://download.docker.com/linux/{{ ansible_distribution | lower }}/gpg"
+        dest: /etc/apt/keyrings/docker.asc
+        mode: "0644"
+
+    - name: Dépôt Docker
+      ansible.builtin.deb822_repository:
+        name: docker
+        types: [deb]
+        uris: "https://download.docker.com/linux/{{ ansible_distribution | lower }}"
+        suites: ["{{ ansible_distribution_release }}"]
+        components: [stable]
+        architectures: ["{{ 'arm64' if ansible_architecture == 'aarch64' else 'amd64' }}"]
+        signed_by: /etc/apt/keyrings/docker.asc
+
+    - name: Docker Engine + Compose
+      ansible.builtin.apt:
+        name: [docker-ce, docker-ce-cli, containerd.io, docker-compose-plugin]
+        state: present
+        update_cache: true
+
+    - name: Docker démarré au boot
+      ansible.builtin.systemd:
+        name: docker
+        enabled: true
+        state: started
+
+  handlers:
+    - name: Appliquer netplan
+      ansible.builtin.command: netplan apply
+      changed_when: true
+
+# ------------------------------------------------------------------
+# 2. Serveur de destination (DN)
+# ------------------------------------------------------------------
+- name: Serveur DN
+  hosts: dn
+  tasks:
+    - name: Dossiers
+      ansible.builtin.file:
+        path: "{{ base_dir }}/dn/html"
+        state: directory
+        mode: "0755"
+
+    - name: Page web
+      ansible.builtin.copy:
+        src: templates/dn/index.html
+        dest: "{{ base_dir }}/dn/html/index.html"
+        mode: "0644"
+
+    - name: docker-compose
+      ansible.builtin.template:
+        src: dn/docker-compose.yml.j2
+        dest: "{{ base_dir }}/dn/docker-compose.yml"
+        mode: "0644"
+
+    - name: nginx + iperf3
+      community.docker.docker_compose_v2:
+        project_src: "{{ base_dir }}/dn"
+        project_name: sae51-dn
+        pull: missing
+
+# ------------------------------------------------------------------
+# 3. Cœur Open5GS
+# ------------------------------------------------------------------
+- name: Cœur 5G
+  hosts: core
+  vars:
+    nfs: [amf, ausf, bsf, nrf, nssf, pcf, scp, smf, udm, udr, upf]
+  tasks:
+    - name: Docker sans gestion d'iptables (sinon FORWARD=DROP, l'UPF ne route plus vers N6)
+      ansible.builtin.copy:
+        dest: /etc/docker/daemon.json
+        content: "{\"iptables\": false}\n"
+        mode: "0644"
+      notify: Redémarrer Docker
+
+    - name: Appliquer la config Docker maintenant
+      ansible.builtin.meta: flush_handlers
+
+    - name: Routage IPv4 (UPF -> N6)
+      ansible.posix.sysctl:
+        name: net.ipv4.ip_forward
+        value: "1"
+        sysctl_file: /etc/sysctl.d/99-sae51.conf
+        reload: true
+
+    - name: Unité systemd pour l'interface TUN ogstun
+      ansible.builtin.template:
+        src: core/ogstun.service.j2
+        dest: /etc/systemd/system/ogstun.service
+        mode: "0644"
+
+    - name: ogstun actif
+      ansible.builtin.systemd:
+        name: ogstun
+        daemon_reload: true
+        enabled: true
+        state: started
+
+    - name: Dossier de config
+      ansible.builtin.file:
+        path: "{{ base_dir }}/core/config"
+        state: directory
+        mode: "0755"
+
+    - name: Configs Open5GS
+      ansible.builtin.template:
+        src: "core/{{ item }}.yaml.j2"
+        dest: "{{ base_dir }}/core/config/{{ item }}.yaml"
+        mode: "0644"
+      loop: "{{ nfs }}"
+      register: cfg
+
+    - name: docker-compose
+      ansible.builtin.template:
+        src: core/docker-compose.yml.j2
+        dest: "{{ base_dir }}/core/docker-compose.yml"
+        mode: "0644"
+      register: compose
+
+    - name: Démarrer le cœur
+      community.docker.docker_compose_v2:
+        project_src: "{{ base_dir }}/core"
+        project_name: sae51-core
+        pull: missing
+      register: up
+
+    - name: Redémarrer si seule la config a changé
+      community.docker.docker_compose_v2:
+        project_src: "{{ base_dir }}/core"
+        project_name: sae51-core
+        state: restarted
+      when: (cfg.changed or compose.changed) and not up.changed
+
+    - name: Attendre MongoDB et le NRF
+      ansible.builtin.wait_for:
+        host: "{{ item.host }}"
+        port: "{{ item.port }}"
+        timeout: 90
+      loop:
+        - { host: 127.0.0.1, port: 27017 }
+        - { host: 127.0.0.10, port: 7777 }
+
+    - name: Abonné dans MongoDB (upsert)
+      ansible.builtin.command: docker exec -i open5gs-mongo mongosh --quiet open5gs
+      args:
+        stdin: "{{ lookup('ansible.builtin.template', 'core/subscriber.js.j2') }}"
+      register: sub
+      changed_when: "'CHANGED' in sub.stdout"
+      no_log: true
+
+  handlers:
+    - name: Redémarrer Docker
+      ansible.builtin.systemd:
+        name: docker
+        state: restarted
+
+# ------------------------------------------------------------------
+# 4. gNB + UE
+# ------------------------------------------------------------------
+- name: gNB et UE
+  hosts: ue_gnb
+  tasks:
+    - name: Dossier de config
+      ansible.builtin.file:
+        path: "{{ base_dir }}/ue-gnb/config"
+        state: directory
+        mode: "0755"
+
+    - name: gnb.yaml et ue.yaml
+      ansible.builtin.template:
+        src: "ue-gnb/{{ item }}.j2"
+        dest: "{{ base_dir }}/ue-gnb/config/{{ item }}"
+        mode: "0644"
+      loop: [gnb.yaml, ue.yaml]
+      register: cfg
+
+    - name: docker-compose
+      ansible.builtin.template:
+        src: ue-gnb/docker-compose.yml.j2
+        dest: "{{ base_dir }}/ue-gnb/docker-compose.yml"
+        mode: "0644"
+      register: compose
+
+    - name: Démarrer gNB et UE
+      community.docker.docker_compose_v2:
+        project_src: "{{ base_dir }}/ue-gnb"
+        project_name: sae51-ue-gnb
+        pull: missing
+      register: up
+
+    - name: Redémarrer si seule la config a changé
+      community.docker.docker_compose_v2:
+        project_src: "{{ base_dir }}/ue-gnb"
+        project_name: sae51-ue-gnb
+        state: restarted
+      when: (cfg.changed or compose.changed) and not up.changed

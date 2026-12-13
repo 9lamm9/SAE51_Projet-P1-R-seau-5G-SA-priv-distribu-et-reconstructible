@@ -1,0 +1,14 @@
+services:
+  web:
+    image: {{ nginx_image }}
+    container_name: dn-nginx
+    network_mode: host
+    restart: unless-stopped
+    volumes: ["./html:/usr/share/nginx/html:ro"]
+
+  iperf3:
+    image: {{ iperf3_image }}
+    container_name: dn-iperf3
+    network_mode: host
+    restart: unless-stopped
+    command: ["-s", "-B", "{{ dn_ip }}", "-p", "5201"]

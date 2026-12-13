@@ -1,0 +1,28 @@
+smf:
+  sbi:
+    server:
+      - address: 127.0.0.4
+        port: 7777
+    client:
+      scp:
+        - uri: http://127.0.0.200:7777
+  pfcp:
+    server:
+      - address: 127.0.0.4
+    client:
+      upf:
+        - address: 127.0.0.7
+  gtpc:
+    server:
+      - address: 127.0.0.4
+  gtpu:
+    server:
+      - address: 127.0.0.4
+  session:
+    - subnet: {{ ue_pool_cidr }}
+      gateway: {{ ue_pool_gateway }}
+      dnn: {{ dnn }}
+  dns:
+    - 8.8.8.8
+    - 8.8.4.4
+  mtu: 1400

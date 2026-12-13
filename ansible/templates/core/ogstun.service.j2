@@ -1,0 +1,13 @@
+[Unit]
+Description=Interface TUN ogstun pour l'UPF Open5GS
+After=network-online.target
+Before=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'ip tuntap add name ogstun mode tun 2>/dev/null || true; ip addr replace {{ ue_pool_gateway }}/{{ ue_pool_cidr.split("/")[1] }} dev ogstun; ip link set ogstun up'
+ExecStop=/bin/sh -c 'ip link del ogstun 2>/dev/null || true'
+
+[Install]
+WantedBy=multi-user.target

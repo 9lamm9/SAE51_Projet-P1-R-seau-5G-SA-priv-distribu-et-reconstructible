@@ -1,0 +1,55 @@
+---
+# =====================================================================
+#  SOURCE DE VÉRITÉ : modifier ici, puis relancer `ansible-playbook site.yml`
+#  Les fichiers de config (Open5GS, UERANSIM, compose, netplan) sont
+#  régénérés depuis ces valeurs, seuls les services touchés redémarrent.
+# =====================================================================
+
+base_dir: /opt/sae51
+
+# --- 5G
+mcc: "001"
+mnc: "01"
+tac: 1
+sst: 1
+sd: "000001"
+dnn: internet
+
+# --- Abonné (valeurs de test Open5GS : à remplacer, idéalement via ansible-vault)
+imsi: "001010000000001"
+key: "465B5CE8B199B49FAA5F0A2EE238A6BC"
+opc: "E8ED289DEBA952E4283B54E88E6183CA"
+amf_field: "8000"
+
+# --- Adressage
+core_n2_ip: 10.20.0.10     # AMF (N2) + UPF (N3), VLAN 20
+core_n6_ip: 10.30.0.10     # côté N6 de srv-core, VLAN 30
+gnb_ip: 10.20.0.20
+dn_ip: 10.30.0.20
+ue_pool_cidr: 10.45.0.0/16
+ue_pool_gateway: 10.45.0.1
+ngap_port: 38412
+
+# --- Adressage par serveur, SANS nom d'interface.
+# Les adresses sont appliquées dans l'ordre aux cartes réseau physiques du serveur,
+# classées par index noyau (= ordre d'ajout des cartes dans l'hyperviseur), en excluant
+# la carte de gestion (celle qui porte l'IP ansible_host).
+# Facultatif : `name: ens19` sur une entrée force le nom de cette carte.
+interfaces:
+  srv-core:
+    - address: "{{ core_n2_ip }}/24"      # 1re carte hors gestion -> N2/N3 (VLAN 20)
+    - address: "{{ core_n6_ip }}/24"      # 2e carte hors gestion  -> N6 (VLAN 30)
+  srv-ue:
+    - address: "{{ gnb_ip }}/24"          # 1re carte hors gestion -> N2/N3 (VLAN 20)
+  srv-dest:
+    - address: "{{ dn_ip }}/24"           # 1re carte hors gestion -> N6 (VLAN 30)
+      routes:
+        - { to: "{{ ue_pool_cidr }}", via: "{{ core_n6_ip }}" }
+
+# --- Images
+open5gs_image: gradiant/open5gs:2.7.7
+webui_image: gradiant/open5gs-webui:2.7.7
+mongo_image: mongo:6.0.15
+ueransim_image: gradiant/ueransim:3.2.6
+nginx_image: nginx:1.27.3-alpine
+iperf3_image: networkstatic/iperf3:latest

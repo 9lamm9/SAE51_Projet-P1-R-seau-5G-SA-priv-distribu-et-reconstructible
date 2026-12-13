@@ -1,0 +1,21 @@
+services:
+  gnb:
+    image: {{ ueransim_image }}
+    container_name: ueransim-gnb
+    network_mode: host
+    restart: unless-stopped
+    entrypoint: ["nr-gnb"]
+    command: ["-c", "/etc/sae51/gnb.yaml"]
+    volumes: ["./config:/etc/sae51:ro"]
+
+  ue:
+    image: {{ ueransim_image }}
+    container_name: ueransim-ue
+    network_mode: host
+    restart: unless-stopped
+    entrypoint: ["nr-ue"]
+    command: ["-c", "/etc/sae51/ue.yaml"]
+    volumes: ["./config:/etc/sae51:ro"]
+    cap_add: [NET_ADMIN]
+    devices: ["/dev/net/tun:/dev/net/tun"]
+    depends_on: [gnb]

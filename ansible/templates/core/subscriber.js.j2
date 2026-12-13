@@ -1,0 +1,35 @@
+(() => {
+  const r = db.subscribers.updateOne(
+    { imsi: "{{ imsi }}" },
+    {
+      $set: {
+        "security.k": "{{ key }}",
+        "security.opc": "{{ opc }}",
+        "security.amf": "{{ amf_field }}"
+      },
+      $setOnInsert: {
+        schema_version: 1,
+        msisdn: [], imeisv: [], mme_host: [], mme_realm: [], purge_flag: [],
+        "security.op": null,
+        "security.sqn": NumberLong(0),
+        ambr: { downlink: { value: 1, unit: 3 }, uplink: { value: 1, unit: 3 } },
+        slice: [{
+          sst: {{ sst }}, sd: "{{ sd }}", default_indicator: true,
+          session: [{
+            name: "{{ dnn }}", type: 1,
+            qos: { index: 9, arp: { priority_level: 8, pre_emption_capability: 1, pre_emption_vulnerability: 1 } },
+            ambr: { downlink: { value: 1, unit: 3 }, uplink: { value: 1, unit: 3 } },
+            pcc_rule: []
+          }]
+        }],
+        access_restriction_data: 32,
+        subscriber_status: 0,
+        operator_determined_barring: 0,
+        network_access_mode: 0,
+        subscribed_rau_tau_timer: 12
+      }
+    },
+    { upsert: true }
+  );
+  print((r.upsertedCount || r.modifiedCount) ? "CHANGED {{ imsi }}" : "OK {{ imsi }}");
+})();
