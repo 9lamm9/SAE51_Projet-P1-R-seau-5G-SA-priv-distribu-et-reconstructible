@@ -1,0 +1,12 @@
+# Géré par Ansible
+{% for i in interfaces[inventory_hostname] %}
+{% set nic = i.name | default(nic_probe.stdout_lines[loop.index0]) %}
+auto {{ nic }}
+iface {{ nic }} inet static
+    address {{ i.address }}
+{% for r in i.routes | default([]) %}
+    up ip route replace {{ r.to }} via {{ r.via }} dev {{ nic }}
+    down ip route del {{ r.to }} via {{ r.via }} dev {{ nic }} || true
+{% endfor %}
+
+{% endfor %}
