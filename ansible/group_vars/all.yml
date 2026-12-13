@@ -15,12 +15,6 @@ sst: 1
 sd: "000001"
 dnn: internet
 
-# --- Abonné (valeurs de test Open5GS : à remplacer, idéalement via ansible-vault)
-imsi: "001010000000001"
-key: "465B5CE8B199B49FAA5F0A2EE238A6BC"
-opc: "E8ED289DEBA952E4283B54E88E6183CA"
-amf_field: "8000"
-
 # --- Adressage
 core_n2_ip: 10.20.0.10     # AMF (N2) + UPF (N3), VLAN 20
 core_n6_ip: 10.30.0.10     # côté N6 de srv-core, VLAN 30
