@@ -36,22 +36,34 @@
       loop_control:
         index_var: idx
 
-    - name: Interfaces N2/N3/N6 (netplan)
+    - name: Paquets réseau et prérequis
+      ansible.builtin.apt:
+        name: [ifupdown, ca-certificates, curl, gnupg, python3-debian, iproute2, iputils-ping, tcpdump]
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: /etc/network/interfaces inclut interfaces.d
+      ansible.builtin.lineinfile:
+        path: /etc/network/interfaces
+        line: "source /etc/network/interfaces.d/*"
+        state: present
+
+    - name: Interfaces N2/N3/N6 (/etc/network/interfaces.d)
       ansible.builtin.template:
-        src: netplan.yaml.j2
-        dest: /etc/netplan/60-sae51.yaml
-        mode: "0600"
-      notify: Appliquer netplan
+        src: interfaces.j2
+        dest: /etc/network/interfaces.d/60-sae51
+        mode: "0644"
+      notify: Appliquer le réseau
 
     - name: Appliquer le réseau maintenant
       ansible.builtin.meta: flush_handlers
 
-    - name: Prérequis
-      ansible.builtin.apt:
-        name: [ca-certificates, curl, iproute2, iputils-ping, tcpdump]
-        state: present
-        update_cache: true
-        cache_valid_time: 3600
+    - name: Dossier des clés apt
+      ansible.builtin.file:
+        path: /etc/apt/keyrings
+        state: directory
+        mode: "0755"
 
     - name: Clé GPG Docker
       ansible.builtin.get_url:
@@ -82,8 +94,15 @@
         state: started
 
   handlers:
-    - name: Appliquer netplan
-      ansible.builtin.command: netplan apply
+    - name: Appliquer le réseau
+      ansible.builtin.shell: |
+        ifdown --force {{ nic }} 2>/dev/null || true
+        ifup {{ nic }}
+      vars:
+        nic: "{{ item.name | default(nic_probe.stdout_lines[idx]) }}"
+      loop: "{{ interfaces[inventory_hostname] }}"
+      loop_control:
+        index_var: idx
       changed_when: true
 
 # ------------------------------------------------------------------
