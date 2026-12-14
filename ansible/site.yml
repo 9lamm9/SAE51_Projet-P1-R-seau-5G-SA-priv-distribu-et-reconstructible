@@ -1,7 +1,7 @@
 ---
-# ------------------------------------------------------------------
+
 # 1. Tous les serveurs : réseau + Docker
-# ------------------------------------------------------------------
+
 - name: Réseau et Docker
   hosts: all
   tasks:
@@ -105,9 +105,9 @@
         index_var: idx
       changed_when: true
 
-# ------------------------------------------------------------------
+
 # 2. Serveur de destination (DN)
-# ------------------------------------------------------------------
+
 - name: Serveur DN
   hosts: dn
   tasks:
@@ -135,9 +135,9 @@
         project_name: sae51-dn
         pull: missing
 
-# ------------------------------------------------------------------
+
 # 3. Cœur Open5GS
-# ------------------------------------------------------------------
+
 - name: Cœur 5G
   hosts: core
   vars:
@@ -231,9 +231,9 @@
         name: docker
         state: restarted
 
-# ------------------------------------------------------------------
+
 # 4. gNB + UE
-# ------------------------------------------------------------------
+
 - name: gNB et UE
   hosts: ue_gnb
   vars_files:
@@ -273,3 +273,26 @@
         project_name: sae51-ue-gnb
         state: restarted
       when: (cfg.changed or compose.changed) and not up.changed
+
+    - name: Service de route via le tunnel 5G
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/ue-route.service
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Route par defaut via uesimtun0
+          After=docker.service
+
+          [Service]
+          ExecStart=/bin/sh -c 'while true; do ip link show uesimtun0 >/dev/null 2>&1 && ip route replace default dev uesimtun0; sleep 5; done'
+          Restart=always
+
+          [Install]
+          WantedBy=multi-user.target
+
+    - name: Service de route actif
+      ansible.builtin.systemd:
+        name: ue-route
+        daemon_reload: true
+        enabled: true
+        state: started
