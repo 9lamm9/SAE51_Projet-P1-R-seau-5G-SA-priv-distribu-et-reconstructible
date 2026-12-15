@@ -16,6 +16,7 @@ Connecter le serveur de contrôle à internet pour télécharger le dépot githu
 ```bash
 git clone https://github.com/9lamm9/SAE51_Projet-P1-R-seau-5G-SA-priv-distribu-et-reconstructible/
 cd SAE51_Projet-P1-R-seau-5G-SA-priv-distribu-et-reconstructible/ansible/
+ansible-galaxy collection install -r requirements.yml
 ansible-playbook prepare.yml
 ```
 
