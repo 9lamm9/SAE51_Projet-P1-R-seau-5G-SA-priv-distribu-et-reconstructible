@@ -15,6 +15,11 @@ sst: 1
 sd: "000001"
 dnn: internet
 
+# Nom des machines
+dn: "srv-dest"
+ue_gnb: "ue-gnb"
+core: "core"
+
 # --- Adressage
 core_n2_ip: 10.20.0.10     # AMF (N2) + UPF (N3), VLAN 20
 core_n6_ip: 10.30.0.10     # côté N6 de srv-core, VLAN 30
@@ -47,3 +52,19 @@ mongo_image: mongo:6.0.15
 ueransim_image: gradiant/ueransim:3.2.6
 nginx_image: nginx:1.27.3-alpine
 iperf3_image: networkstatic/iperf3:latest
+
+# --- Déploiement hors-ligne
+# Préparé sur srv-ctrl par prepare.yml (téléchargement), téléversé sur les serveurs par site.yml.
+offline_dir: "{{ base_dir }}/offline"
+
+# Images Docker à charger sur chaque serveur (par nom d'hôte)
+node_images:
+  srv-core:
+    - "{{ open5gs_image }}"
+    - "{{ webui_image }}"
+    - "{{ mongo_image }}"
+  srv-ue:
+    - "{{ ueransim_image }}"
+  srv-dest:
+    - "{{ nginx_image }}"
+    - "{{ iperf3_image }}"
