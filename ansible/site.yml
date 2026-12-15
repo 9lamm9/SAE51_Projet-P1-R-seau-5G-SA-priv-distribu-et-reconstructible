@@ -240,8 +240,8 @@
     - name: Définir la politique par défaut de la chaîne FORWARD sur ACCEPT
       ansible.builtin.iptables:
         chain: FORWARD
-    	policy: ACCEPT
-  	when: iptables_check.rc == 0
+        policy: ACCEPT
+        when: iptables_check.rc == 0
 
     - name: Routage IPv4 (UPF -> N6)
       ansible.posix.sysctl:
