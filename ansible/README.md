@@ -36,5 +36,5 @@ Vous pouvez lancer le déploiement automatisé et idempotent avec la comande sui
 Le mot de passe du compte étudiant et du vault vous seront demandés, vous les connaissez.
 
 ```bash
-ansible-playbook site.yml
+ansible-playbook site.yml -KJ
 ```
