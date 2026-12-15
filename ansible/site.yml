@@ -11,7 +11,7 @@
         [ -n "$mgmt" ] || mgmt=$(ip route show default | awk '{print $5; exit}')
         for i in /sys/class/net/*; do
           n=$(basename "$i")
-          if [ -e "$i/device" ] && [ "$n" != "$mgmt" ]; then
+          if ! readlink -f "$i" | grep -q '/virtual/' && [ "$n" != "$mgmt" ]; then
             echo "$(cat "$i/ifindex") $n"
           fi
         done | sort -n | awk '{print $2}'
@@ -21,12 +21,16 @@
       changed_when: false
       check_mode: false
 
+    - name: Cartes vues par le système (diagnostic)
+      ansible.builtin.command: ip -br address
+      register: nic_all
+      changed_when: false
+      check_mode: false
+
     - name: Assez de cartes pour l'adressage demandé
       ansible.builtin.assert:
-        that: nic_probe.stdout_lines | length >= interfaces[inventory_hostname] | length
-        fail_msg: >-
-          {{ inventory_hostname }} : {{ interfaces[inventory_hostname] | length }} carte(s) de données
-          attendue(s), {{ nic_probe.stdout_lines | length }} trouvée(s) ({{ nic_probe.stdout_lines | join(', ') }}).
+        that: nic_probe.stdout_lines | length >= interfaces[inventory_hostname] | rejectattr('name', 'defined') | list | length
+        fail_msg: "{{ inventory_hostname }} : {{ interfaces[inventory_hostname] | rejectattr('name', 'defined') | list | length }} carte(s) de données attendue(s), {{ nic_probe.stdout_lines | length }} détectée(s) ({{ nic_probe.stdout_lines | join(', ') }}). Cartes du système :\n{{ nic_all.stdout }}"
         quiet: true
 
     - name: Correspondance adresse -> carte
@@ -36,12 +40,46 @@
       loop_control:
         index_var: idx
 
-    - name: Paquets réseau et prérequis
-      ansible.builtin.apt:
-        name: [ifupdown, ca-certificates, curl, gnupg, python3-debian, iproute2, iputils-ping, tcpdump]
-        state: present
-        update_cache: true
-        cache_valid_time: 3600
+    # ---- Paquets .deb préparés sur srv-ctrl (prepare.yml) : aucun accès Internet requis ----
+    - name: Paquets - dossier
+      ansible.builtin.file:
+        path: "{{ offline_dir }}/debs"
+        state: directory
+        mode: "0755"
+
+    - name: Paquets - téléverser l'archive depuis srv-ctrl
+      ansible.builtin.copy:
+        src: offline/debs.tar
+        dest: "{{ offline_dir }}/debs.tar"
+        mode: "0644"
+      register: debs_tar
+
+    - name: Paquets - extraire (après avoir vidé les anciennes versions)
+      ansible.builtin.shell: |
+        rm -f {{ offline_dir }}/debs/*.deb
+        tar -xf {{ offline_dir }}/debs.tar -C {{ offline_dir }}/debs
+      when: debs_tar.changed
+
+    - name: Paquets - lesquels manquent sur ce serveur ?
+      ansible.builtin.shell: |
+        cd {{ offline_dir }}/debs
+        for f in *.deb; do
+          p=$(dpkg-deb -f "$f" Package)
+          dpkg-query -W -f='${Status}' "$p" 2>/dev/null | grep -q 'install ok installed' || echo "./$f"
+        done
+      args:
+        executable: /bin/bash
+      register: debs_todo
+      changed_when: false
+      check_mode: false
+
+    - name: Paquets - installer ceux qui manquent (fichiers locaux uniquement)
+      ansible.builtin.command: apt-get install -y --no-install-recommends {{ debs_todo.stdout_lines | join(' ') }}
+      args:
+        chdir: "{{ offline_dir }}/debs"
+      environment:
+        DEBIAN_FRONTEND: noninteractive
+      when: debs_todo.stdout_lines | length > 0
 
     - name: /etc/network/interfaces inclut interfaces.d
       ansible.builtin.lineinfile:
@@ -54,38 +92,39 @@
         src: interfaces.j2
         dest: /etc/network/interfaces.d/60-sae51
         mode: "0644"
-      notify: Appliquer le réseau
+      register: net_cfg
 
-    - name: Appliquer le réseau maintenant
-      ansible.builtin.meta: flush_handlers
-
-    - name: Dossier des clés apt
-      ansible.builtin.file:
-        path: /etc/apt/keyrings
-        state: directory
-        mode: "0755"
-
-    - name: Clé GPG Docker
-      ansible.builtin.get_url:
-        url: "https://download.docker.com/linux/{{ ansible_distribution | lower }}/gpg"
-        dest: /etc/apt/keyrings/docker.asc
-        mode: "0644"
-
-    - name: Dépôt Docker
-      ansible.builtin.deb822_repository:
-        name: docker
-        types: [deb]
-        uris: "https://download.docker.com/linux/{{ ansible_distribution | lower }}"
-        suites: ["{{ ansible_distribution_release }}"]
-        components: [stable]
-        architectures: ["{{ 'arm64' if ansible_architecture == 'aarch64' else 'amd64' }}"]
-        signed_by: /etc/apt/keyrings/docker.asc
-
-    - name: Docker Engine + Compose
-      ansible.builtin.apt:
-        name: [docker-ce, docker-ce-cli, containerd.io, docker-compose-plugin]
-        state: present
-        update_cache: true
+    - name: Appliquer le réseau (si le fichier a changé, ou si une IP / route manque sur la carte)
+      ansible.builtin.shell: |
+        nic={{ nic }}
+        addr_ok() {
+          ip -4 -o addr show dev "$nic" | grep -q "inet {{ item.address }} " || return 1
+          {% for r in item.routes | default([]) %}
+          ip route show {{ r.to }} | grep -q "via {{ r.via }}" || return 1
+          {% endfor %}
+        }
+        if [ "{{ net_cfg.changed }}" = "False" ] && addr_ok; then
+          exit 0
+        fi
+        for try in 1 2 3; do
+          ifdown --force "$nic" >/dev/null 2>&1 || true
+          ip addr flush dev "$nic"
+          ifup --force -v "$nic" >"/tmp/ifup-$nic.log" 2>&1 || true
+          sleep 2
+          if addr_ok; then echo CHANGED; exit 0; fi
+        done
+        echo "ifup n'a pas appliqué {{ item.address }} sur $nic. Dernières lignes du journal ifup :" >&2
+        tail -15 "/tmp/ifup-$nic.log" >&2
+        exit 1
+      args:
+        executable: /bin/bash
+      vars:
+        nic: "{{ item.name | default(nic_probe.stdout_lines[idx]) }}"
+      loop: "{{ interfaces[inventory_hostname] }}"
+      loop_control:
+        index_var: idx
+      register: net_apply
+      changed_when: "'CHANGED' in net_apply.stdout"
 
     - name: Docker démarré au boot
       ansible.builtin.systemd:
@@ -93,17 +132,44 @@
         enabled: true
         state: started
 
-  handlers:
-    - name: Appliquer le réseau
-      ansible.builtin.shell: |
-        ifdown --force {{ nic }} 2>/dev/null || true
-        ifup {{ nic }}
+    # ---- Images Docker : archives .tar préparées sur srv-ctrl ----
+    - name: Images Docker - dossier
+      ansible.builtin.file:
+        path: "{{ offline_dir }}/images"
+        state: directory
+        mode: "0755"
+
+    - name: Images Docker - téléverser les archives de ce serveur
+      ansible.builtin.copy:
+        src: "offline/images/{{ item | regex_replace('[/:]', '_') }}.tar"
+        dest: "{{ offline_dir }}/images/"
+        mode: "0644"
+      loop: "{{ node_images[inventory_hostname] }}"
+
+    - name: Images Docker - déjà chargées ?
+      ansible.builtin.command: "docker image inspect -f '{% raw %}{{.Id}}{% endraw %}' {{ item }}"
+      loop: "{{ node_images[inventory_hostname] }}"
+      register: img_check
+      failed_when: false
+      changed_when: false
+      check_mode: false
+
+    - name: Images Docker - charger les manquantes
+      ansible.builtin.command: "docker load -i {{ offline_dir }}/images/{{ item.item | regex_replace('[/:]', '_') }}.tar"
+      loop: "{{ img_check.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+      when: item.rc != 0
+
+    - name: IP toujours en place avant de démarrer les conteneurs
+      ansible.builtin.shell: ip -4 -o addr show dev {{ nic }} | grep -q "inet {{ item.address }} "
       vars:
         nic: "{{ item.name | default(nic_probe.stdout_lines[idx]) }}"
       loop: "{{ interfaces[inventory_hostname] }}"
       loop_control:
         index_var: idx
-      changed_when: true
+      changed_when: false
+      check_mode: false
 
 
 # 2. Serveur de destination (DN)
@@ -128,12 +194,21 @@
         src: dn/docker-compose.yml.j2
         dest: "{{ base_dir }}/dn/docker-compose.yml"
         mode: "0644"
+      register: compose
 
     - name: nginx + iperf3
       community.docker.docker_compose_v2:
         project_src: "{{ base_dir }}/dn"
         project_name: sae51-dn
         pull: missing
+      register: up
+
+    - name: Redémarrer si la config ou le réseau a changé (iperf3 est lié à l'IP du DN)
+      community.docker.docker_compose_v2:
+        project_src: "{{ base_dir }}/dn"
+        project_name: sae51-dn
+        state: restarted
+      when: (compose.changed or net_apply.changed or (force_restart | default(false) | bool)) and not up.changed
 
 
 # 3. Cœur Open5GS
@@ -142,6 +217,8 @@
   hosts: core
   vars:
     nfs: [amf, ausf, bsf, nrf, nssf, pcf, scp, smf, udm, udr, upf]
+  vars_files:
+    - group_vars/secret.yml
   tasks:
     - name: Docker sans gestion d'iptables (sinon FORWARD=DROP, l'UPF ne route plus vers N6)
       ansible.builtin.copy:
@@ -152,6 +229,19 @@
 
     - name: Appliquer la config Docker maintenant
       ansible.builtin.meta: flush_handlers
+      
+    - name: Vérifier si iptables est installé
+      ansible.builtin.command:
+        cmd: command -v iptables
+      register: iptables_check
+      changed_when: false
+      failed_when: false
+
+    - name: Définir la politique par défaut de la chaîne FORWARD sur ACCEPT
+      ansible.builtin.iptables:
+        chain: FORWARD
+    	policy: ACCEPT
+  	when: iptables_check.rc == 0
 
     - name: Routage IPv4 (UPF -> N6)
       ansible.posix.sysctl:
@@ -201,12 +291,12 @@
         pull: missing
       register: up
 
-    - name: Redémarrer si seule la config a changé
+    - name: Redémarrer si la config ou le réseau a changé
       community.docker.docker_compose_v2:
         project_src: "{{ base_dir }}/core"
         project_name: sae51-core
         state: restarted
-      when: (cfg.changed or compose.changed) and not up.changed
+      when: (cfg.changed or compose.changed or net_apply.changed or (force_restart | default(false) | bool)) and not up.changed
 
     - name: Attendre MongoDB et le NRF
       ansible.builtin.wait_for:
@@ -224,6 +314,14 @@
       register: sub
       changed_when: "'CHANGED' in sub.stdout"
       no_log: true
+
+    - name: Attendre que l'AMF écoute en NGAP (SCTP) avant de lancer le gNB
+      ansible.builtin.shell: ss -lnS | grep -q ':{{ ngap_port }}'
+      register: ngap
+      changed_when: false
+      until: ngap.rc == 0
+      retries: 20
+      delay: 3
 
   handlers:
     - name: Redémarrer Docker
@@ -267,32 +365,19 @@
         pull: missing
       register: up
 
-    - name: Redémarrer si seule la config a changé
+    - name: Redémarrer si la config ou le réseau a changé
       community.docker.docker_compose_v2:
         project_src: "{{ base_dir }}/ue-gnb"
         project_name: sae51-ue-gnb
         state: restarted
-      when: (cfg.changed or compose.changed) and not up.changed
+      when: (cfg.changed or compose.changed or net_apply.changed or (force_restart | default(false) | bool)) and not up.changed
 
-    - name: Service de route via le tunnel 5G
-      ansible.builtin.copy:
-        dest: /etc/systemd/system/ue-route.service
-        mode: "0644"
-        content: |
-          [Unit]
-          Description=Route par defaut via uesimtun0
-          After=docker.service
-
-          [Service]
-          ExecStart=/bin/sh -c 'while true; do ip link show uesimtun0 >/dev/null 2>&1 && ip route replace default dev uesimtun0; sleep 5; done'
-          Restart=always
-
-          [Install]
-          WantedBy=multi-user.target
-
-    - name: Service de route actif
-      ansible.builtin.systemd:
-        name: ue-route
-        daemon_reload: true
-        enabled: true
-        state: started
+    - name: Passerelle par défaut via le tunnel 5G (attend que uesimtun0 existe)
+      ansible.builtin.shell: |
+        ip route show default | grep -q 'dev uesimtun0' && exit 0
+        ip route replace default dev uesimtun0 && echo CHANGED
+      register: default_route
+      until: default_route.rc == 0
+      retries: 15
+      delay: 4
+      changed_when: "'CHANGED' in default_route.stdout"
