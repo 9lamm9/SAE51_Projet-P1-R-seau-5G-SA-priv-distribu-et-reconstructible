@@ -21,6 +21,8 @@ ansible-playbook prepare.yml
 
 Vous pouvez couper Internet et passer au déploiement.
 
+---
+
 ### Déploiement
 
 Il faut d'abord créer une clef pour pouvoir se connecter aux machines en ssh sans mdp.
