@@ -177,6 +177,11 @@
 - name: Serveur DN
   hosts: dn
   tasks:
+    - name: Définir le nom d'hôte de la machine
+      ansible.builtin.hostname:
+        name: "{{ dn }}"
+      become: true
+  
     - name: Dossiers
       ansible.builtin.file:
         path: "{{ base_dir }}/dn/html"
@@ -220,6 +225,11 @@
   vars_files:
     - group_vars/secret.yml
   tasks:
+    - name: Définir le nom d'hôte de la machine
+      ansible.builtin.hostname:
+        name: "{{ core }}"
+      become: true
+      
     - name: Docker sans gestion d'iptables (sinon FORWARD=DROP, l'UPF ne route plus vers N6)
       ansible.builtin.copy:
         dest: /etc/docker/daemon.json
@@ -230,18 +240,21 @@
     - name: Appliquer la config Docker maintenant
       ansible.builtin.meta: flush_handlers
       
-    - name: Vérifier si iptables est installé
+    - name: Tester la présence d'iptables via --version
       ansible.builtin.command:
-        cmd: command -v iptables
+        cmd: iptables --version
       register: iptables_check
       changed_when: false
       failed_when: false
+      become: true
 
     - name: Définir la politique par défaut de la chaîne FORWARD sur ACCEPT
       ansible.builtin.iptables:
         chain: FORWARD
         policy: ACCEPT
       when: iptables_check.rc == 0
+      become: true
+
 
     - name: Routage IPv4 (UPF -> N6)
       ansible.posix.sysctl:
@@ -337,6 +350,11 @@
   vars_files:
     - group_vars/secret.yml
   tasks:
+    - name: Définir le nom d'hôte de la machine
+      ansible.builtin.hostname:
+        name: "{{ ue_gnb }}"
+      become: true
+  
     - name: Dossier de config
       ansible.builtin.file:
         path: "{{ base_dir }}/ue-gnb/config"
