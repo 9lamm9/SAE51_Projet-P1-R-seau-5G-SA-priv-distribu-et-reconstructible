@@ -40,6 +40,8 @@ Pour la présentation complète avec les objectifs les invariants et les jalons 
 
 Pool d'adresses UE : 10.45.0.0/16 (passerelle `ogstun` 10.45.0.1). Une fonction réseau = un conteneur, pour pouvoir localiser la fonction en panne.
 
+![Le schéma](schéma.png "Schéma du Réseau")
+
 - Architecture, alternatives comparées et justification : [architecture/architecture.md](architecture/architecture.md)
 - Plan d'adressage, flux et paramètres à faire concorder : [architecture/plan-adressage.md](architecture/plan-adressage.md)
 - Paramètres pour l'automatisation : [architecture/parametres.yml](architecture/parametres.yml)
