@@ -1,0 +1,125 @@
+---
+# À lancer sur srv-ctrl AVEC accès Internet, avant le déploiement :
+#     ansible-playbook prepare.yml -K
+# Télécharge tout ce que ../manifest.yml demande dans ansible/offline/ :
+#     offline/images/*.tar   une archive par image Docker
+#     offline/debs.tar       les .deb nécessaires (paquets + dépendances)
+# Prérequis sur srv-ctrl : même version de Debian que les cibles, Docker installé.
+- name: Préparer les ressources hors-ligne
+  hosts: localhost
+  connection: local
+  vars_files: [../manifest.yml]
+  vars:
+    offline_local: "{{ playbook_dir }}/offline"
+    debian_codename: "{{ {'debian-12': 'bookworm'}[versions.os_cible] }}"
+    pkgs: "{{ versions.system_packages | join(' ') }}"
+    stamp: "{{ versions.os_cible }}|{{ versions.system_packages | sort | join(' ') }}"
+  tasks:
+    - name: srv-ctrl a la même version de Debian que les cibles
+      ansible.builtin.assert:
+        that: ansible_facts.distribution_release == debian_codename
+        fail_msg: "srv-ctrl est sur {{ ansible_facts.distribution_release }}, les cibles sont sur {{ debian_codename }}"
+        quiet: true
+
+    - name: Les images du manifest correspondent à celles de group_vars/all.yml
+      ansible.builtin.assert:
+        that:
+          - versions.docker.open5gs == open5gs_image
+          - versions.docker.webui_image == webui_image
+          - versions.docker.ueransim == ueransim_image
+          - versions.docker.mongodb == mongo_image
+          - versions.docker.nginx == nginx_image
+          - versions.docker.iperf3 == iperf3_image
+        fail_msg: "../manifest.yml et group_vars/all.yml n'ont pas les mêmes versions d'images"
+        quiet: true
+
+    - name: Docker utilisable sur srv-ctrl
+      ansible.builtin.command: docker info
+      changed_when: false
+      no_log: true
+
+    - name: Dossiers
+      ansible.builtin.file:
+        path: "{{ offline_local }}/images"
+        state: directory
+        mode: "0755"
+
+    # ---------------- Images Docker ----------------
+    - name: Images Docker -> archives .tar
+      ansible.builtin.shell: |
+        docker pull {{ item }}
+        docker save -o {{ tar }}.tmp {{ item }}
+        mv {{ tar }}.tmp {{ tar }}
+        chmod 0644 {{ tar }}
+      args:
+        creates: "{{ tar }}"
+      vars:
+        tar: "{{ offline_local }}/images/{{ item | regex_replace('[/:]', '_') }}.tar"
+      loop: "{{ versions.docker.values() | list }}"
+
+    # ---------------- Paquets .deb ----------------
+    # Le dépôt Docker est nécessaire sur srv-ctrl pour pouvoir télécharger docker-ce.
+    - name: Dépôt Docker - dossier des clés
+      ansible.builtin.file:
+        path: /etc/apt/keyrings
+        state: directory
+        mode: "0755"
+
+    - name: Dépôt Docker - clé
+      ansible.builtin.get_url:
+        url: https://download.docker.com/linux/debian/gpg
+        dest: /etc/apt/keyrings/docker.asc
+        mode: "0644"
+
+    - name: Dépôt Docker - source
+      ansible.builtin.copy:
+        dest: /etc/apt/sources.list.d/docker.sources
+        mode: "0644"
+        content: |
+          Types: deb
+          URIs: https://download.docker.com/linux/debian
+          Suites: {{ debian_codename }}
+          Components: stable
+          Signed-By: /etc/apt/keyrings/docker.asc
+      register: docker_repo
+
+    - name: Dépôt Docker - mise à jour de l'index apt
+      ansible.builtin.command: apt-get update
+      when: docker_repo.changed
+
+    - name: Empreinte des paquets déjà téléchargés
+      ansible.builtin.command: "cat {{ offline_local }}/debs.stamp"
+      register: debs_stamp
+      failed_when: false
+      changed_when: false
+
+    # apt simule une installation sur un système VIDE (état dpkg vide) : il télécharge donc
+    # les paquets demandés et toutes leurs dépendances, quoi qu'il y ait déjà sur srv-ctrl.
+    # Chaque serveur n'installera ensuite que ce qui lui manque (voir site.yml).
+    - name: Paquets .deb + dépendances -> debs.tar
+      ansible.builtin.shell: |
+        set -eo pipefail
+        rm -rf debs debs.tar debs.stamp empty-status
+        mkdir -p debs/partial
+        : > empty-status
+        apt-get -y --download-only --no-install-recommends \
+          -o Debug::NoLocking=1 \
+          -o Dir::Cache::Archives="$PWD/debs" \
+          -o Dir::State::status="$PWD/empty-status" \
+          install {{ pkgs }}
+        rm -rf debs/partial debs/lock
+        (cd debs && tar -cf ../debs.tar *.deb)
+        rm -f empty-status
+        printf '%s' '{{ stamp }}' > debs.stamp
+      args:
+        chdir: "{{ offline_local }}"
+        executable: /bin/bash
+      when: debs_stamp.stdout != stamp
+
+    # prepare.yml tourne en root (become) : on rend tout lisible, site.yml copie avec ton utilisateur
+    - name: Archives lisibles par l'utilisateur qui lance site.yml
+      ansible.builtin.file:
+        path: "{{ offline_local }}"
+        state: directory
+        recurse: true
+        mode: "u=rwX,go=rX"
