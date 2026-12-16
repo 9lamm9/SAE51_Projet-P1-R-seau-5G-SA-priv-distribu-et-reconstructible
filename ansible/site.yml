@@ -208,12 +208,12 @@
         pull: missing
       register: up
 
-    - name: Redémarrer si la config ou le réseau a changé (iperf3 est lié à l'IP du DN)
+    - name: Redémarrer
       community.docker.docker_compose_v2:
         project_src: "{{ base_dir }}/dn"
         project_name: sae51-dn
         state: restarted
-      when: (compose.changed or net_apply.changed or (force_restart | default(false) | bool)) and not up.changed
+      #when: (compose.changed or net_apply.changed or (force_restart | default(false) | bool)) and not up.changed
 
 
 # 3. Cœur Open5GS
@@ -304,12 +304,12 @@
         pull: missing
       register: up
 
-    - name: Redémarrer si la config ou le réseau a changé
+    - name: Redémarrer
       community.docker.docker_compose_v2:
         project_src: "{{ base_dir }}/core"
         project_name: sae51-core
         state: restarted
-      when: (cfg.changed or compose.changed or net_apply.changed or (force_restart | default(false) | bool)) and not up.changed
+      #when: (cfg.changed or compose.changed or net_apply.changed or (force_restart | default(false) | bool)) and not up.changed
 
     - name: Attendre MongoDB et le NRF
       ansible.builtin.wait_for:
@@ -383,12 +383,12 @@
         pull: missing
       register: up
 
-    - name: Redémarrer si la config ou le réseau a changé
+    - name: Redémarrer
       community.docker.docker_compose_v2:
         project_src: "{{ base_dir }}/ue-gnb"
         project_name: sae51-ue-gnb
         state: restarted
-      when: (cfg.changed or compose.changed or net_apply.changed or (force_restart | default(false) | bool)) and not up.changed
+      #when: (cfg.changed or compose.changed or net_apply.changed or (force_restart | default(false) | bool)) and not up.changed
 
     - name: Passerelle par défaut via le tunnel 5G (attend que uesimtun0 existe)
       ansible.builtin.shell: |
