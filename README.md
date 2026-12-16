@@ -42,11 +42,16 @@ Pool d'adresses UE : 10.45.0.0/16 (passerelle `ogstun` 10.45.0.1). Une fonction 
 
 ![Le schéma](schéma.png "Schéma du Réseau")
 
-- Architecture, alternatives comparées et justification : [architecture/architecture.md](architecture/architecture.md)
-- Plan d'adressage, flux et paramètres à faire concorder : [architecture/plan-adressage.md](architecture/plan-adressage.md)
-- Paramètres pour l'automatisation : [architecture/parametres.yml](architecture/parametres.yml)
-- Chemin d'un accès et d'un paquet, diagnostic par fonction : [architecture/chemin-et-diagnostic.md](architecture/chemin-et-diagnostic.md) et [architecture/diag/diag-chemin.sh](architecture/diag/diag-chemin.sh)
+---
 
-### Déploiement (un script par VM)
+### Téléchargement et déploiement de la maquette
 
-Monter les VM depuis zéro : voir [deploy/README.md](deploy/README.md). En résumé, sur chaque VM : `git clone` de ce dépôt puis `sudo bash deploy/srv-<nom>.sh` (ordre : srv-dest, srv-core, srv-ue). Depuis srv-ctrl, une seule commande reconstruit tout et lance la recette : `bash deploy/deploy-all.sh`.
+La maquette est téléchargeable à l'adresse suivante [https://nextcloud.haaaanetwork.ovh/s/RJJJp8goLGaCDYM](https://nextcloud.haaaanetwork.ovh/s/RJJJp8goLGaCDYM) (zip de 12Go et dossier de 30Go).
+
+Une fois que les machines sont lancées il ne reste plus qu'à relancer les conteneurs avec la commande suivante sur la machine de contrôle (il faut relancer les conteneurs pour ré-établir la connexion GNB <=> AMF).
+
+```bash
+cd ~/SAE51_Projet-P1-R-seau-5G-SA-priv-distribu-et-reconstructible/ansible/
+ansible-playbook site.yml -KJ
+```
+
