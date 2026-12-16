@@ -48,7 +48,7 @@ Pool d'adresses UE : 10.45.0.0/16 (passerelle `ogstun` 10.45.0.1). Une fonction 
 
 La maquette est téléchargeable à l'adresse suivante [https://nextcloud.haaaanetwork.ovh/s/RJJJp8goLGaCDYM](https://nextcloud.haaaanetwork.ovh/s/RJJJp8goLGaCDYM) (zip de 12Go et dossier de 30Go).
 
-Une fois que les machines sont lancées il ne reste plus qu'à relancer les conteneurs avec la commande suivante sur la machine de contrôle (il faut relancer les conteneurs pour ré-établir la connexion GNB <=> AMF).
+Une fois que les machines sont lancées il ne reste plus qu'à relancer les conteneurs avec la commande suivante sur la machine de contrôle (il faut relancer les conteneurs à chaque redémarrage pour ré-établir la connexion GNB <=> AMF).
 
 ```bash
 cd ~/SAE51_Projet-P1-R-seau-5G-SA-priv-distribu-et-reconstructible/ansible/
